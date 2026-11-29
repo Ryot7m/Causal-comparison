@@ -6,9 +6,9 @@ pytestmark = pytest.mark.no_database
 
 def make_prediction_data() -> pd.DataFrame:
     return pd.DataFrame({
-        "age": list(range(30)),
-        "region": ["east", "west", "north"] * 10,
-        "recommendation": ["low", "middle", "high"] * 10
+        "age": list(range(120)),
+        "region": ["east", "west", "north"] * 40,
+        "recommendation": ["low", "middle", "high"] * 40
     })
 
 def test_train_and_predict_with_saved_model(tmp_path):

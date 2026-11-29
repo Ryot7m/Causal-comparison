@@ -5,8 +5,6 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel
-
 class SegmentResult(BaseModel):
     cut1: float
     cut2: float

@@ -89,7 +89,7 @@ def fit_prediction_model(
             min_child_samples=20,
             reg_lambda=1.0,
             random_state=random_state,
-            n_jobs=-1
+            n_jobs=1
         ))
     ])
 
@@ -190,7 +190,7 @@ def train_prediction_model(
             min_child_samples=20,
             reg_lambda=1.0,
             random_state=random_state,
-            n_jobs=-1,
+            n_jobs=1,
         )),
     ])
 
