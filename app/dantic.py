@@ -58,7 +58,6 @@ class BinaryColumnTreatment(BaseModel):
                 "treated_valueとcontrol_valueは"
                 "異なる値を指定してください。"
             )
-
         return self
 
 
@@ -67,17 +66,8 @@ class QuantileTreatment(BaseModel):
 
     mode: Literal["quantile"]
     source_column: str
-    quantile: float = Field(
-        gt=0,
-        lt=1,
-        allow_inf_nan=False,
-    )
-    treated_when: Literal[
-        "ge",
-        "gt",
-        "le",
-        "lt",
-    ] = "ge"
+    quantile: float = Field(gt=0, lt=1, allow_inf_nan=False)
+    treated_when: Literal["ge", "gt", "le", "lt"] = "ge"
 
 
 TreatmentSpec = Annotated[
@@ -90,12 +80,9 @@ class OutcomeSpec(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     column: str
-    levels: list[Scalar] = Field(
-        min_length=2,
-    )
-    scores: list[float] = Field(
-        min_length=2,
-    )
+    levels: list[Scalar] = Field(min_length=2)
+    scores: list[float] = Field(min_length=2)
+    reverse_score: bool = False
 
     @model_validator(mode="after")
     def validate_outcome(self):
@@ -114,16 +101,8 @@ class OutcomeSpec(BaseModel):
         if not all(isfinite(score) for score in self.scores):
                 raise ValueError("scoresには有限値を指定してください。")
 
-        if any(
-            left >= right
-            for left, right in zip(
-                self.scores,
-                self.scores[1:],
-            )
-        ):
-            raise ValueError(
-                "scoresは昇順で指定してください。"
-            )
+        if any(left >= right for left, right in zip(self.scores, self.scores[1:])):
+            raise ValueError("scoresは昇順で指定してください。")
 
         return self
 
@@ -132,20 +111,14 @@ class SegmentSpec(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     column: str
-    missing_values: list[Scalar] = Field(
-        default_factory=list,
-    )
+    missing_values: list[Scalar] = Field(default_factory=list)
 
 
 class CovariateSpec(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    columns: list[str] = Field(
-        min_length=1,
-    )
-    categorical_columns: list[str] = Field(
-        default_factory=list,
-    )
+    columns: list[str] = Field(min_length=1)
+    categorical_columns: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_categorical_columns(self):
@@ -161,10 +134,7 @@ class CovariateSpec(BaseModel):
                 "指定してください。"
             )
         
-        unknown = (
-            set(self.categorical_columns)
-            - set(self.columns)
-        )
+        unknown = (set(self.categorical_columns) - set(self.columns))
 
         if unknown:
             raise ValueError(
@@ -180,9 +150,7 @@ class MissingSpec(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     strategy: Literal["drop", "zero", "fill"] = "drop"
-    fill_values: dict[str, Scalar] = Field(
-        default_factory=dict,
-    )
+    fill_values: dict[str, Scalar] = Field(default_factory=dict)
     
     @model_validator(mode="after")
     def validate_missing(self):
@@ -199,10 +167,7 @@ class MissingSpec(BaseModel):
         return self
     
 class AnalysisRequest(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        str_strip_whitespace=True,
-    )
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     schema_version: Literal["1"] = "1"
     treatment: TreatmentSpec
@@ -222,21 +187,16 @@ class AnalysisRequest(BaseModel):
         main_roles = {
             "outcome": self.outcome.column,
             "segment": self.segment.column,
-            "treatment": treatment_column,
+            "treatment": treatment_column
         }
 
         roles_by_column = {}
 
         for role, column in main_roles.items():
-            roles_by_column.setdefault(
-                column,
-                [],
-            ).append(role)
+            roles_by_column.setdefault(column, []).append(role)
 
         duplicated_roles = {
-            column: roles
-            for column, roles in roles_by_column.items()
-            if len(roles) > 1
+            column: roles for column, roles in roles_by_column.items() if len(roles) > 1
         }
 
         if duplicated_roles:
@@ -246,10 +206,7 @@ class AnalysisRequest(BaseModel):
                 f"{duplicated_roles}"
             )
 
-        overlap = (
-            set(self.covariates.columns)
-            & set(main_roles.values())
-        )
+        overlap = (set(self.covariates.columns) & set(main_roles.values()))
 
         if overlap:
             raise ValueError(

@@ -19,9 +19,8 @@ async def load_csv(file: UploadFile) -> pd.DataFrame:
 
     contents = await file.read()
 
-    return pd.read_csv(
-        StringIO(contents.decode("utf-8"))
-    )
+    return pd.read_csv(StringIO(contents.decode("utf-8")))
+
 @dataclass
 class AnalysisConfig:
     treatment: object
@@ -35,6 +34,7 @@ class AnalysisConfig:
     missing_type: Literal["drop", "zero", "fill"] = "drop"
     outcome_levels: list = field(default_factory=lambda: [1, 2, 3, 4, 5])
     score_values: list[float] = field(default_factory=lambda: [1, 2, 3, 4, 5])
+    reverse_score: bool = False
     segment_missing_values: tuple = ()
     weight_cap: float = 100.0
     
@@ -47,7 +47,7 @@ def validate_data(data: pd.DataFrame, config: AnalysisConfig):
     required = {
         config.outcome_col,
         config.segment_col,
-        *config.confounder_cols,
+        *config.confounder_cols
     }
     
     if config.treatment.mode == "binary_column":
@@ -59,25 +59,23 @@ def validate_data(data: pd.DataFrame, config: AnalysisConfig):
     missing = required - set(data.columns)
 
     if missing:
-        raise ValueError(
-            f"必要な列が存在しません: {sorted(missing)}"
-        )
+        raise ValueError(f"必要な列が存在しません: {sorted(missing)}")
     
 
 def to_analysis_config(request: AnalysisRequest) -> AnalysisConfig:
+    outcome_levels = list(request.outcome.levels)
+    if request.outcome.reverse_score:
+        outcome_levels.reverse()
     config = AnalysisConfig(
         treatment=request.treatment,
         outcome_col=request.outcome.column,
         outcome_levels=request.outcome.levels,
         score_values=request.outcome.scores,
+        reverse_score=request.outcome.reverse_score,
         segment_col=request.segment.column,
-        segment_missing_values=tuple(
-            request.segment.missing_values
-        ),
+        segment_missing_values=tuple(request.segment.missing_values),
         confounder_cols=request.covariates.columns,
-        categorical_cols=(
-            request.covariates.categorical_columns
-        ),
+        categorical_cols=request.covariates.categorical_columns,
         missing_type=request.missing.strategy,
         fill_values=request.missing.fill_values,
         split_random_state=request.split_random_state
@@ -94,14 +92,10 @@ def estimate(data, config):
     random_state=config.split_random_state,
     stratify=prcs["A"]
 ) 
-    
-    idx_s = prcs["S"][idx_est]
+
     idx_a = prcs["A"][idx_est]
     idx_x = prcs["X"][idx_est]
     idx_y = prcs["Y"][idx_est]
-    
-    S_design = prcs["S"][idx_design]
-    A_design = prcs["A"][idx_design]
     
     # slc = select_segment_cuts(prcs["S"][idx_design], prcs["A"][idx_design], prcs["X"][idx_design], config)
     sgm = segmentation_rtn(prcs["S"][idx_design], prcs["ftr"], prcs["A"][idx_design], prcs["X"][idx_design], config)
