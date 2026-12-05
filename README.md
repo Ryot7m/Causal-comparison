@@ -2,6 +2,46 @@
 
 CSVファイルと分析設定JSONを送信すると、因果推論分析を実行するAPI
 
+## 機械学習によるアウトカム予測
+
+因果効果推定とは独立して、CSVのアウトカムスコアをLightGBM Regressorで予測できます。学習処理はCeleryの非同期ジョブとして実行し、評価指標と検証データ上の特徴量重要度を返します。学習済みモデルは`model_id`に対応する成果物として保存されます。
+
+### エンドポイント
+
+```text
+POST /api/prediction/train
+GET  /api/prediction/jobs/{job_id}
+POST /api/prediction/models/{model_id}/predict
+```
+
+`POST /api/prediction/train`にはCSVファイルと設定JSONを`multipart/form-data`で送信します。設定例は[`examples/predict_config.json`](examples/predict_config.json)を参照してください。
+
+数値目的変数の場合は`target_levels`と`target_scores`を省略します。順序カテゴリの場合は、CSVにある値と数値スコアを同じ順序の配列で指定します。特徴量に含まれるカテゴリ列は`categorical_columns`に指定してください。
+
+受付時のレスポンス:
+
+```json
+{
+  "job_id": "返されたジョブID",
+  "status": "queued"
+}
+```
+
+完了後の`GET /api/prediction/jobs/{job_id}`は、`result`内に`model_id`、`metrics`（MAE・RMSE・R²と平均値ベースライン）、`feature_importance`を返します。重要度はテストデータ上で特徴量を入れ替えたときのMAE増加量です。
+
+学習成功後は、`POST /api/prediction/models/{model_id}/predict`にJSON形式の`records`（最大1,000行）を渡すと、同じ順序の予測値を返します。各行には学習時に指定した特徴量をすべて含めてください。順序カテゴリを数値化して学習した場合、予測値もそのスコア尺度で返ります。
+
+```json
+{
+  "records": [
+    {"age": 35, "region": "east", "usage_count": 12},
+    {"age": 48, "region": "west", "usage_count": 7}
+  ]
+}
+```
+
+この重要度は予測への寄与を示す指標で、因果効果を示すものではありません。評価は独立した行を想定したランダム分割です。時系列データや同一対象の複数行がある場合は、実運用に合わせた分割方法を別途設定してください。
+
 CSVをアップロードすると
 
 - 解釈可能な因果セグメンテーション
@@ -30,6 +70,11 @@ docker compose up --build
 
 - Swagger UI: http://localhost:8080/docs
 - Health Check: http://localhost:8080/health
+- Dashboard: http://localhost:8080/dashboard/
+
+## ダッシュボード
+
+`/dashboard/`では因果分析とML予測を実行できます。CSVと設定JSONを送信し、ジョブの状態、分析結果、予測の評価指標・特徴量重要度を確認できます。学習完了後は、学習済みモデルによる推論も同じ画面から実行できます。
 
 ## この分析で確認できること
 
