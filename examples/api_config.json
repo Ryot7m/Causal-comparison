@@ -10,7 +10,8 @@
   "outcome": {
     "column": "recommendation",
     "levels": ["low", "middle", "high"],
-    "scores": [1.0, 2.0, 3.0]
+    "scores": [1.0, 2.0, 3.0],
+    "reverse_score": false
   },
   "segment": {
     "column": "expectation",

@@ -69,7 +69,7 @@ def to_analysis_config(request: AnalysisRequest) -> AnalysisConfig:
     config = AnalysisConfig(
         treatment=request.treatment,
         outcome_col=request.outcome.column,
-        outcome_levels=request.outcome.levels,
+        outcome_levels=outcome_levels,
         score_values=request.outcome.scores,
         reverse_score=request.outcome.reverse_score,
         segment_col=request.segment.column,
@@ -99,9 +99,9 @@ def estimate(data, config):
     
     # slc = select_segment_cuts(prcs["S"][idx_design], prcs["A"][idx_design], prcs["X"][idx_design], config)
     sgm = segmentation_rtn(prcs["S"][idx_design], prcs["ftr"], prcs["A"][idx_design], prcs["X"][idx_design], config)
-    seg_est = make_seg_from_cuts(prcs["S"][idx_est], sgm["cut1"], sgm["cut2"])
-    ate = aipw_ate(idx_x, idx_a, idx_y, seg_est, prcs["score"], config.weight_cap)
-    dr_cdf = oc_dr_cdf_by_seg(idx_a, idx_y, ate["nuis"], seg_est, None, prcs["level"])
+    seg_est = make_seg_from_cuts(prcs["S"], sgm["cut1"], sgm["cut2"])
+    ate = aipw_ate(prcs["X"], prcs["A"], prcs["Y"], seg_est, prcs["score"], config.weight_cap)
+    dr_cdf = oc_dr_cdf_by_seg(prcs["A"], prcs["Y"], ate["nuis"], seg_est, None, prcs["level"])
     # hei = hei_result(ate["nuis"], idx_a, idx_y, idx_s ,sgm["per_seg"], prcs["score"])
     hei = None
     

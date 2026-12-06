@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4f6fa">
+  <title>Causal Comparison | Dashboard</title>
+  <link rel="stylesheet" href="/dashboard/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/dashboard/" aria-label="Causal Comparison ホーム">
+      <span class="brand-icon">C</span><span>Causal Comparison</span>
+    </a>
+    <div class="top-status"><i></i>分析ワークスペース</div>
+  </header>
+
+  <main class="layout">
+    <section class="welcome">
+      <div><p class="eyebrow">WORKSPACE</p><h1>分析ダッシュボード</h1><p class="subheading">因果分析と予測モデルを実行し、結果を確認できます。</p></div>
+      <a class="docs-link" href="/docs" target="_blank" rel="noreferrer">APIドキュメント ↗</a>
+    </section>
+
+    <nav class="tabs" aria-label="機能選択">
+      <button class="tab active" type="button" data-target="analysis">因果分析</button>
+      <button class="tab" type="button" data-target="prediction">ML予測</button>
+    </nav>
+
+    <section id="analysis" class="tab-panel active">
+      <div class="section-heading"><div><p class="eyebrow">CAUSAL EFFECT</p><h2>因果分析を実行</h2></div><span class="pill">AIPW · DR-CDF</span></div>
+      <div class="columns">
+        <form id="analysis-form" class="card form-card">
+          <label for="analysis-file">分析対象のCSV</label><input id="analysis-file" type="file" accept=".csv,text/csv" required>
+          <div id="analysis-columns" class="column-helper">CSVを選択すると列名を表示します。設定JSONの列名はCSVヘッダーと一致させてください。</div>
+          <label for="analysis-config">分析設定（JSON）</label><textarea id="analysis-config" spellcheck="false" required></textarea>
+          <button class="button primary" type="submit">分析を開始 <span>→</span></button>
+        </form>
+        <section class="card output-card" aria-live="polite">
+          <div class="output-heading"><h3>分析結果</h3><span id="analysis-state" class="badge idle">待機中</span></div>
+          <p id="analysis-message" class="message">CSVと設定を送信すると、ジョブの状態と結果を表示します。</p>
+          <div id="analysis-result"></div>
+        </section>
+      </div>
+    </section>
+
+    <section id="prediction" class="tab-panel">
+      <div class="section-heading"><div><p class="eyebrow">MACHINE LEARNING</p><h2>予測モデル</h2></div><span class="pill">LightGBM · permutation importance</span></div>
+      <div class="columns">
+        <form id="training-form" class="card form-card">
+          <label for="training-file">学習データCSV</label><input id="training-file" type="file" accept=".csv,text/csv" required>
+          <div id="training-columns" class="column-helper">CSVを選択すると列名を表示します。目的変数・特徴量の列名を設定JSONに指定してください。</div>
+          <label for="training-config">学習設定（JSON）</label><textarea id="training-config" spellcheck="false" required></textarea>
+          <button class="button primary" type="submit">モデルを学習 <span>→</span></button>
+        </form>
+        <section class="card output-card" aria-live="polite">
+          <div class="output-heading"><h3>学習結果</h3><span id="training-state" class="badge idle">待機中</span></div>
+          <p id="training-message" class="message">学習後に評価指標と特徴量重要度を表示します。</p>
+          <div id="training-result"></div>
+        </section>
+      </div>
+
+      <section class="card inference-card">
+        <div class="output-heading"><div><p class="eyebrow">INFERENCE</p><h3>学習済みモデルで予測</h3></div></div>
+        <div class="inference-grid">
+          <div><label for="model-id">モデルID（学習ジョブID）</label><input id="model-id" type="text" placeholder="学習結果に表示されたID"></div>
+          <div><label for="records">入力データ（JSON）</label><textarea id="records" spellcheck="false"></textarea></div>
+        </div>
+        <div class="inference-actions"><button id="predict-button" class="button secondary" type="button">予測を実行 <span>→</span></button><pre id="inference-result" class="inline-result">予測結果がここに表示されます。</pre></div>
+      </section>
+    </section>
+
+    <footer>予測値は学習時に指定した目的変数の尺度で表示されます。評価指標はモデルの有効性を確認するための参考値です。</footer>
+  </main>
+  <script src="/dashboard/app.js" defer></script>
+</body>
+</html>
