@@ -1,8 +1,29 @@
 {
   "target_column": "recommendation",
-  "feature_columns": ["age", "region", "usage_count"],
+  "feature_columns": ["age", "region"],
   "categorical_columns": ["region"],
   "target_levels": ["low", "middle", "high"],
   "target_scores": [1.0, 2.0, 3.0],
+  "random_state": 123
+}
+
+{
+  "target_column": "Q4_1",
+  "feature_columns": ["SQ1",
+      "SQ3",
+      "SQ8",
+      "Q5_2",
+      "Q12_2",
+      "Q14_2",
+      "Q28",
+      "Q29",
+      "Q30",
+      "Q31",
+      "Q38",
+      "Q39",
+      "Q41"],
+  "categorical_columns": [],
+  "target_levels": [1, 2, 3, 4, 5],
+  "target_scores": [1.0, 2.0, 3.0, 4.0, 5.0],
   "random_state": 123
 }
