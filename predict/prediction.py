@@ -8,7 +8,7 @@ from sklearn.base import BaseEstimator, ClassifierMixin
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
 from sklearn.inspection import permutation_importance
-from sklearn.metrics import accuracy_score, mean_absolute_error, mean_squared_error, r2_score
+from sklearn.metrics import accuracy_score, mean_absolute_error, mean_squared_error, r2_score,confusion_matrix
 from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder
@@ -234,6 +234,34 @@ def _fit_prediction_model(
     if is_ordinal:
         metrics["accuracy"] = float(accuracy_score(y_test, predicted))
         metrics["metric_scale"] = "ordinal_level_steps"
+        rank_labels = np.arange(len(ordinal_scores))
+        matrix = confusion_matrix(
+            y_test,
+            predicted,
+            labels=rank_labels,
+        )
+        ordinal_levels = list(target_scores)
+        metrics["confusion_matrix"] = {
+            "labels": ordinal_levels,
+            "rows": "actual",
+            "columns": "predicted",
+            "matrix": matrix.astype(int).tolist(),
+        }
+        metrics["per_class_recall"] = [
+            {
+                "level": level,
+                "score": float(score),
+                "support": int(matrix[index].sum()),
+                "recall": (
+                    float(matrix[index, index] / matrix[index].sum())
+                    if matrix[index].sum() > 0
+                    else None
+                ),
+            }
+            for index, (level, score) in enumerate(
+                zip(ordinal_levels, ordinal_scores)
+            )
+        ]
     else:
         metrics["r2"] = float(r2_score(y_test, predicted))
 
