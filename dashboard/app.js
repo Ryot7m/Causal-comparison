@@ -233,6 +233,141 @@ function renderImportance(rows, root) {
   });
 }
 
+function renderConfusionMatrix(confusion, root) {
+  if (!confusion || !Array.isArray(confusion.labels) || !Array.isArray(confusion.matrix)) return;
+
+  const labels = confusion.labels;
+  const matrix = confusion.matrix;
+  if (matrix.length !== labels.length || matrix.some((row) => !Array.isArray(row) || row.length !== labels.length)) return;
+
+  const title = document.createElement("h4");
+  title.className = "subsection-title";
+  title.textContent = "混同行列（評価データ）";
+  root.append(title);
+
+  const note = document.createElement("p");
+  note.className = "chart-note";
+  note.textContent = "縦が実際の水準、横が予測水準です。セルは「件数／行内割合」で、色は行内割合を示します。";
+  root.append(note);
+
+  const wrap = document.createElement("div");
+  wrap.className = "confusion-wrap";
+  const table = document.createElement("table");
+  table.className = "confusion-table";
+
+  const caption = document.createElement("caption");
+  caption.textContent = "行：実際の水準、列：予測水準";
+  table.append(caption);
+
+  const head = document.createElement("thead");
+  const headRow = document.createElement("tr");
+  const corner = document.createElement("th");
+  corner.scope = "col";
+  corner.textContent = "実際 ↓ ／ 予測 →";
+  headRow.append(corner);
+  labels.forEach((label) => {
+    const th = document.createElement("th");
+    th.scope = "col";
+    th.textContent = String(label);
+    headRow.append(th);
+  });
+  head.append(headRow);
+
+  const body = document.createElement("tbody");
+  matrix.forEach((row, rowIndex) => {
+    const tr = document.createElement("tr");
+    const rowHeader = document.createElement("th");
+    rowHeader.scope = "row";
+    rowHeader.textContent = String(labels[rowIndex]);
+    tr.append(rowHeader);
+
+    const support = row.reduce((sum, value) => sum + (Number(value) || 0), 0);
+    row.forEach((rawCount, columnIndex) => {
+      const count = Number(rawCount) || 0;
+      const share = support > 0 ? count / support : null;
+      const td = document.createElement("td");
+      td.className = "confusion-cell";
+      if (share !== null) {
+        const alpha = 0.06 + 0.76 * share;
+        td.style.backgroundColor = `rgba(49, 86, 201, ${alpha})`;
+        if (share >= 0.75) td.classList.add("confusion-cell-strong");
+      } else {
+        td.classList.add("confusion-cell-empty");
+      }
+      td.setAttribute(
+        "aria-label",
+        share === null
+          ? `実際 ${labels[rowIndex]}、予測 ${labels[columnIndex]}：評価データなし`
+          : `実際 ${labels[rowIndex]}、予測 ${labels[columnIndex]}：${count}件、${(share * 100).toFixed(1)}%`,
+      );
+      const countText = document.createElement("span");
+      countText.className = "confusion-count";
+      countText.textContent = String(count);
+      const shareText = document.createElement("span");
+      shareText.className = "confusion-share";
+      shareText.textContent = share === null ? "—" : `${(share * 100).toFixed(1)}%`;
+      td.append(countText, shareText);
+      tr.append(td);
+    });
+    body.append(tr);
+  });
+
+  table.append(head, body);
+  wrap.append(table);
+  root.append(wrap);
+}
+
+function renderPerClassRecall(rows, root) {
+  if (!Array.isArray(rows) || !rows.length) return;
+
+  const title = document.createElement("h4");
+  title.className = "subsection-title";
+  title.textContent = "水準別再現率";
+  root.append(title);
+
+  const note = document.createElement("p");
+  note.className = "chart-note";
+  note.textContent = "実際にその水準だったデータのうち、正しく予測できた割合です。評価件数も併記しています。";
+  root.append(note);
+
+  const list = document.createElement("div");
+  list.className = "recall-list";
+  rows.forEach((item) => {
+    const row = document.createElement("div");
+    row.className = "recall-row";
+
+    const label = document.createElement("span");
+    label.className = "recall-label";
+    label.textContent = String(item.level);
+
+    const track = document.createElement("span");
+    track.className = "recall-track";
+    const fill = document.createElement("span");
+    fill.className = "recall-fill";
+    const hasRecall = item.recall !== null && item.recall !== undefined && Number.isFinite(Number(item.recall));
+    const recall = hasRecall ? Math.min(1, Math.max(0, Number(item.recall))) : 0;
+    fill.style.width = `${recall * 100}%`;
+    track.setAttribute("role", "progressbar");
+    track.setAttribute("aria-label", `水準 ${item.level} の再現率`);
+    track.setAttribute("aria-valuemin", "0");
+    track.setAttribute("aria-valuemax", "100");
+    if (hasRecall) track.setAttribute("aria-valuenow", String((recall * 100).toFixed(1)));
+    track.append(fill);
+
+    const value = document.createElement("strong");
+    value.className = "recall-value";
+    value.textContent = hasRecall ? `${(recall * 100).toFixed(1)}%` : "—";
+
+    const support = document.createElement("span");
+    support.className = "recall-support";
+    support.textContent = `n=${Number(item.support) || 0}`;
+    row.append(label, track, value, support);
+    list.append(row);
+  });
+  root.append(list);
+}
+
+
 function renderTraining(job) {
   const result = job.result || {};
   const metrics = result.metrics || {};
@@ -240,11 +375,30 @@ function renderTraining(job) {
   root.replaceChildren();
   const cards = document.createElement("div");
   cards.className = "metrics";
-  cards.append(
-    metric("MAE", metrics.mae, `平均値ベースライン: ${Number.isFinite(metrics.baseline_mae) ? metrics.baseline_mae.toFixed(4) : "—"}`),
-    metric("RMSE", metrics.rmse, `平均値ベースライン: ${Number.isFinite(metrics.baseline_rmse) ? metrics.baseline_rmse.toFixed(4) : "—"}`),
-    metric("R²", metrics.r2),
-    metric("学習 / 評価行数", `${metrics.train_rows ?? "—"} / ${metrics.test_rows ?? "—"}`));
+    const isOrdinal = metrics.metric_scale === "ordinal_level_steps";
+  if (isOrdinal) {
+    cards.append(
+      metric("MAE", metrics.mae, "水準間の平均段階数"),
+      metric("RMSE", metrics.rmse, "水準間の二乗平均平方根"),
+      metric("正解率", Number.isFinite(metrics.accuracy) ? `${(metrics.accuracy * 100).toFixed(1)}%` : "—", "水準が完全一致した割合"),
+    );
+  } else {
+    cards.append(
+      metric("MAE", metrics.mae, Number.isFinite(metrics.baseline_mae) ? `平均値ベースライン: ${metrics.baseline_mae.toFixed(4)}` : ""),
+      metric("RMSE", metrics.rmse, Number.isFinite(metrics.baseline_rmse) ? `平均値ベースライン: ${metrics.baseline_rmse.toFixed(4)}` : ""),
+      metric("R²", metrics.r2),
+    );
+  }
+  if (metrics.train_rows !== undefined || metrics.test_rows !== undefined) {
+    cards.append(metric("学習 / 評価行数", `${metrics.train_rows ?? "—"} / ${metrics.test_rows ?? "—"}`));
+  }
+  root.append(cards);
+  $("#records").value = format({ records: [rowTemplate] });
+  if (isOrdinal) {
+    renderConfusionMatrix(metrics.confusion_matrix, root);
+    renderPerClassRecall(metrics.per_class_recall, root);
+  }
+
   root.append(cards);
   $("#model-id").value = result.model_id || job.job_id;
   const config = JSON.parse($("#training-config").value);
