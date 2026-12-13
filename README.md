@@ -347,6 +347,16 @@ multipart/form-data
 | 500 | 想定外のサーバ内部エラー |
 | 503 | Redisなどに接続できず、分析ジョブをCeleryのキューに登録できない |
 
+## LightGBM予測API
+
+`POST /api/prediction/train` で学習CSVと設定を送り、`GET /api/prediction/jobs/{job_id}` で結果を取得します。推論は `POST /api/prediction/models/{model_id}/predict` で実行できます。設定例は [`examples/predict_config.json`](examples/predict_config.json) です。
+
+順序カテゴリを扱う場合は `target_levels` と `target_scores` を両方指定します。学習では水準ごとの数値差を使わず、各水準の境界で「この水準より上か」をLightGBMの二値分類器で学習し、累積確率から順序クラスを予測します。`target_scores` は予測結果を返す数値への対応付けに使います。したがって予測値は指定した水準のいずれかになり、`mae` と `rmse` は水準間の段階数、`accuracy` は水準の一致率を表します。
+
+順序カテゴリの評価結果には、`confusion_matrix` と `per_class_recall` も含まれます。混同行列の `labels` が行・列の順序で、行は実際の水準、列は予測した水準です。`per_class_recall` は各水準について、実際にその水準だった件数 (`support`) と、そのうち正しく予測した割合 (`recall`) を返します。評価用データにその水準が含まれない場合、`recall` は `null` になります。
+
+`target_levels` と `target_scores` を省略した場合、目的変数を数値として通常のLightGBM回帰を行います。
+
 ## テスト
 
 通常のテストを実行します。
