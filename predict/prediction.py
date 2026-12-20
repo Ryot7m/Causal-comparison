@@ -5,11 +5,12 @@ import numpy as np
 import pandas as pd
 from lightgbm import LGBMClassifier, LGBMRegressor
 from sklearn.base import BaseEstimator, ClassifierMixin
+from sklearn.base import clone
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
 from sklearn.inspection import permutation_importance
-from sklearn.metrics import accuracy_score, mean_absolute_error, mean_squared_error, r2_score,confusion_matrix
-from sklearn.model_selection import train_test_split
+from sklearn.metrics import accuracy_score, confusion_matrix, mean_absolute_error, mean_squared_error, r2_score
+from sklearn.model_selection import StratifiedKFold, train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder
 
@@ -21,7 +22,7 @@ class _OrdinalLightGBMClassifier(ClassifierMixin, BaseEstimator):
         self.n_classes = n_classes
         self.random_state = random_state
 
-    def fit(self, X, y):
+    def fit(self, X, y, sample_weight=None):
         labels = np.asarray(y, dtype=int)
         if self.n_classes < 2:
             raise ValueError("順序尺度の目的変数には2水準以上が必要です。")
@@ -29,6 +30,12 @@ class _OrdinalLightGBMClassifier(ClassifierMixin, BaseEstimator):
             raise ValueError("順序尺度の目的変数が指定された水準の範囲外です。")
         if np.unique(labels).size < 2:
             raise ValueError("学習データに目的変数の異なる水準が2つ以上必要です。")
+        if sample_weight is not None:
+            sample_weight = np.asarray(sample_weight, dtype=float)
+            if (sample_weight.shape != labels.shape
+                    or not np.isfinite(sample_weight).all()
+                    or np.any(sample_weight <= 0)):
+                raise ValueError("sample_weightには各行の正の有限値を指定してください。")
 
         self.estimators_ = []
         for threshold in range(self.n_classes - 1):
@@ -50,7 +57,7 @@ class _OrdinalLightGBMClassifier(ClassifierMixin, BaseEstimator):
                 n_jobs=1,
                 verbosity=-1
             )
-            estimator.fit(X, above_threshold)
+            estimator.fit(X, above_threshold, sample_weight=sample_weight)
             self.estimators_.append(estimator)
 
         self.classes_ = np.arange(self.n_classes)
@@ -138,6 +145,143 @@ def _build_preprocessor(
     return ColumnTransformer(transformers=transformers)
 
 
+def _level_sample_weights(y, n_classes: int, power: float):
+    """Return inverse-frequency weights with mean one on this training fold."""
+    labels = np.asarray(y, dtype=int)
+    counts = np.bincount(labels, minlength=n_classes)
+    weights = np.power(counts[labels].astype(float), -power)
+    return weights / weights.mean()
+
+
+def _fit_with_weight_power(model, X, y, n_classes: int, power: float):
+    fitted = clone(model)
+    if power == 0:
+        fitted.fit(X, y)
+    else:
+        weights = _level_sample_weights(y, n_classes, power)
+        fitted.fit(X, y, predictor__sample_weight=weights)
+    return fitted
+
+
+def _ordinal_metrics(y_true, predicted, levels, scores):
+    """Metrics in ordinal steps; macro recall averages over observed levels."""
+    n_classes = len(levels)
+    matrix = confusion_matrix(y_true, predicted, labels=np.arange(n_classes))
+    support = matrix.sum(axis=1)
+    observed = support > 0
+    recalls = np.divide(
+        np.diag(matrix), support,
+        out=np.zeros(n_classes, dtype=float), where=observed,
+    )
+    return {
+        "mae": float(mean_absolute_error(y_true, predicted)),
+        "rmse": float(np.sqrt(mean_squared_error(y_true, predicted))),
+        "accuracy": float(accuracy_score(y_true, predicted)),
+        "macro_recall": float(recalls[observed].mean()),
+        "metric_scale": "ordinal_level_steps",
+        "confusion_matrix": {
+            "labels": list(levels),
+            "rows": "actual",
+            "columns": "predicted",
+            "matrix": matrix.astype(int).tolist(),
+        },
+        "per_class_recall": [
+            {
+                "level": level,
+                "score": float(scores[index]),
+                "support": int(support[index]),
+                "recall": float(recalls[index]) if observed[index] else None,
+            }
+            for index, level in enumerate(levels)
+        ],
+    }
+
+
+def _compare_ordinal_weighting(
+    model, X_train, y_train, X_test, y_test, levels, scores, random_state
+):
+    """Select weights using training folds only, then compare on the holdout."""
+    n_classes = len(levels)
+    train_labels = np.asarray(y_train, dtype=int)
+    counts = np.bincount(train_labels, minlength=n_classes)
+    positive_counts = counts[counts > 0]
+    n_folds = min(3, int(positive_counts.min()))
+    powers = (0.0, 0.5, 1.0)
+    cv_results = []
+
+    if n_folds >= 2:
+        splitter = StratifiedKFold(
+            n_splits=n_folds, shuffle=True, random_state=random_state
+        )
+        splits = list(splitter.split(X_train, train_labels))
+        for power in powers:
+            fold_recalls, fold_maes = [], []
+            for train_index, valid_index in splits:
+                fold_model = _fit_with_weight_power(
+                    model, X_train.iloc[train_index], train_labels[train_index],
+                    n_classes, power,
+                )
+                fold_pred = fold_model.predict(X_train.iloc[valid_index])
+                fold_metrics = _ordinal_metrics(
+                    train_labels[valid_index], fold_pred, levels, scores
+                )
+                fold_recalls.append(fold_metrics["macro_recall"])
+                fold_maes.append(fold_metrics["mae"])
+            cv_results.append({
+                "weight_power": power,
+                "macro_recall": float(np.mean(fold_recalls)),
+                "mae": float(np.mean(fold_maes)),
+            })
+
+        # Prefer higher macro recall, then lower MAE, then weaker weighting.
+        def selection_key(row):
+            return (-row["macro_recall"], row["mae"], row["weight_power"])
+
+        selected_power = min(cv_results, key=selection_key)["weight_power"]
+        weighted_power = min(cv_results[1:], key=selection_key)["weight_power"]
+        selection_reason = "training_cv_macro_recall_then_mae"
+    else:
+        # A singleton cannot be stratified into two validation folds.
+        n_folds = 0
+        selected_power = 0.0
+        weighted_power = 0.5
+        selection_reason = "insufficient_samples_for_stratified_cv"
+
+    unweighted = _fit_with_weight_power(model, X_train, y_train, n_classes, 0.0)
+    weighted = _fit_with_weight_power(
+        model, X_train, y_train, n_classes, weighted_power
+    )
+    unweighted_metrics = _ordinal_metrics(
+        y_test, unweighted.predict(X_test), levels, scores
+    )
+    weighted_metrics = _ordinal_metrics(
+        y_test, weighted.predict(X_test), levels, scores
+    )
+    selected_model = unweighted if selected_power == 0 else weighted
+    selected_metrics = dict(
+        unweighted_metrics if selected_power == 0 else weighted_metrics
+    )
+    selected_metrics["train_rows"] = len(y_train)
+    selected_metrics["test_rows"] = len(y_test)
+    selected_metrics["weighting_comparison"] = {
+        "selected": "unweighted" if selected_power == 0 else "weighted",
+        "selected_weight_power": selected_power,
+        "weighted_power": weighted_power,
+        "selection_reason": selection_reason,
+        "cv_folds": n_folds,
+        "cross_validation": cv_results,
+        "train_class_counts": [
+            {"level": level, "count": int(counts[index])}
+            for index, level in enumerate(levels)
+        ],
+        "holdout": {
+            "unweighted": unweighted_metrics,
+            "weighted": weighted_metrics,
+        },
+    }
+    return selected_model, selected_metrics
+
+
 def _fit_prediction_model(
     data: pd.DataFrame,
     *,
@@ -201,8 +345,19 @@ def _fit_prediction_model(
 
     X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=random_state, stratify=stratify)
 
-    model.fit(X_train, y_train)
-    predicted = model.predict(X_test)
+    if is_ordinal:
+        model, metrics = _compare_ordinal_weighting(
+            model, X_train, y_train, X_test, y_test,
+            list(target_scores), ordinal_scores, random_state,
+        )
+    else:
+        model.fit(X_train, y_train)
+        predicted = model.predict(X_test)
+        metrics = {
+            "mae": float(mean_absolute_error(y_test, predicted)),
+            "rmse": float(np.sqrt(mean_squared_error(y_test, predicted))),
+            "r2": float(r2_score(y_test, predicted)),
+        }
 
     importance = permutation_importance(
         model,
@@ -226,44 +381,6 @@ def _fit_prediction_model(
         )
     ]
     importance_rows.sort(key=lambda row: row["mae_increase_mean"], reverse=True)
-
-    metrics = {
-        "mae": float(mean_absolute_error(y_test, predicted)),
-        "rmse": float(np.sqrt(mean_squared_error(y_test, predicted)))
-    }
-    if is_ordinal:
-        metrics["accuracy"] = float(accuracy_score(y_test, predicted))
-        metrics["metric_scale"] = "ordinal_level_steps"
-        rank_labels = np.arange(len(ordinal_scores))
-        matrix = confusion_matrix(
-            y_test,
-            predicted,
-            labels=rank_labels,
-        )
-        ordinal_levels = list(target_scores)
-        metrics["confusion_matrix"] = {
-            "labels": ordinal_levels,
-            "rows": "actual",
-            "columns": "predicted",
-            "matrix": matrix.astype(int).tolist(),
-        }
-        metrics["per_class_recall"] = [
-            {
-                "level": level,
-                "score": float(score),
-                "support": int(matrix[index].sum()),
-                "recall": (
-                    float(matrix[index, index] / matrix[index].sum())
-                    if matrix[index].sum() > 0
-                    else None
-                ),
-            }
-            for index, (level, score) in enumerate(
-                zip(ordinal_levels, ordinal_scores)
-            )
-        ]
-    else:
-        metrics["r2"] = float(r2_score(y_test, predicted))
 
     return {
         "model": model,

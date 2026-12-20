@@ -368,6 +368,55 @@ function renderPerClassRecall(rows, root) {
 }
 
 
+function renderWeightingComparison(comparison, root) {
+  if (!comparison || !comparison.holdout) return;
+
+  const title = document.createElement("h4");
+  title.className = "subsection-title";
+  title.textContent = "水準別の重み付け比較";
+  root.append(title);
+
+  const note = document.createElement("p");
+  note.className = "chart-note";
+  const selected = comparison.selected === "weighted" ? "重み付き" : "重みなし";
+  note.textContent = comparison.cv_folds > 0
+    ? "採用モデル " + selected + "。学習データ内の交差検証で平均再現率を優先し、同点ならMAEで選びます。"
+    : "交差検証に必要な件数が不足しているため、重みなしモデルを採用しました。";
+  root.append(note);
+
+  const percent = (value) => Number.isFinite(value) ? (value * 100).toFixed(1) + "%" : "—";
+  const decimal = (value) => Number.isFinite(value) ? value.toFixed(4) : "—";
+  const cv = Array.isArray(comparison.cross_validation) ? comparison.cross_validation : [];
+  const rows = [
+    ["重みなし", 0, comparison.holdout.unweighted],
+    ["重み付き", comparison.weighted_power, comparison.holdout.weighted]
+  ].filter((row) => row[2]).map(([name, power, metrics]) => {
+    const validation = cv.find((item) => item.weight_power === power);
+    return [
+      name, String(power), percent(validation?.macro_recall),
+      decimal(metrics.mae), decimal(metrics.rmse),
+      percent(metrics.accuracy), percent(metrics.macro_recall)
+    ];
+  });
+  root.append(makeTable(
+    ["モデル", "重み指数", "CV平均再現率", "評価MAE", "評価RMSE", "評価正解率", "評価平均再現率"],
+    rows
+  ));
+
+  const plainRecall = comparison.holdout.unweighted?.per_class_recall;
+  const weightedRecall = comparison.holdout.weighted?.per_class_recall;
+  if (Array.isArray(plainRecall) && Array.isArray(weightedRecall)) {
+    const recallRows = plainRecall.map((item, index) => [
+      String(item.level), String(item.support),
+      percent(item.recall), percent(weightedRecall[index]?.recall)
+    ]);
+    root.append(makeTable(
+      ["水準", "評価件数", "重みなしの再現率", "重み付きの再現率"],
+      recallRows
+    ));
+  }
+}
+
 function renderTraining(job) {
   const result = job.result || {};
   const metrics = result.metrics || {};
@@ -393,17 +442,29 @@ function renderTraining(job) {
     cards.append(metric("学習 / 評価行数", `${metrics.train_rows ?? "—"} / ${metrics.test_rows ?? "—"}`));
   }
   root.append(cards);
-  $("#records").value = format({ records: [rowTemplate] });
   if (isOrdinal) {
+    if (metrics.weighting_comparison) {
+      renderWeightingComparison(metrics.weighting_comparison, root);
+    } else {
+      const note = document.createElement("p");
+      note.className = "chart-note";
+      note.textContent = "このジョブには重み付け比較結果が保存されていません。";
+      root.append(note);
+    }
     renderConfusionMatrix(metrics.confusion_matrix, root);
     renderPerClassRecall(metrics.per_class_recall, root);
   }
 
-  root.append(cards);
   $("#model-id").value = result.model_id || job.job_id;
-  const config = JSON.parse($("#training-config").value);
-  const rowTemplate = Object.fromEntries((config.feature_columns || []).map((column) => [column, null]));
-  $("#records").value = format({ records: [rowTemplate] });
+  let featureColumns = [];
+  try {
+    const config = JSON.parse($("#training-config").value);
+    if (Array.isArray(config.feature_columns)) featureColumns = config.feature_columns;
+  } catch {
+    // Saved results can be displayed even if the current form is incomplete.
+  }
+  const recordsTemplate = Object.fromEntries(featureColumns.map((column) => [column, null]));
+  $("#records").value = format({ records: [recordsTemplate] });
   renderImportance(result.feature_importance, root);
   root.append(jsonDetails("学習結果JSON", job));
 }
@@ -413,6 +474,7 @@ async function submitJob({ form, fileSelector, configSelector, endpoint, type, r
   button.disabled = true;
   $(resultSelector).replaceChildren();
   const prefix = type === "analysis" ? "analysis" : "training";
+  let jobId = null;
   try {
     JSON.parse($(configSelector).value);
     const file = $(fileSelector).files[0];
@@ -421,12 +483,19 @@ async function submitJob({ form, fileSelector, configSelector, endpoint, type, r
     body.append("file", file);
     body.append("config", $(configSelector).value);
     const accepted = await request(endpoint, { method: "POST", body });
-    setJob(prefix, "queued", `ジョブID: ${accepted.job_id}`);
-    const job = await waitForJob(type, accepted.job_id);
-    setJob(prefix, "succeeded", `ジョブID: ${job.job_id}`);
-    render(job);
+    jobId = accepted.job_id;
+    setJob(prefix, "queued", "ジョブID: " + jobId);
+    const job = await waitForJob(type, jobId);
+    setJob(prefix, "succeeded", "ジョブID: " + job.job_id);
+    try {
+      render(job);
+    } catch (error) {
+      const message = error.message || String(error);
+      setJob(prefix, "succeeded", "ジョブは完了しましたが、結果を表示できませんでした。ジョブID: " + job.job_id + " / " + message);
+    }
   } catch (error) {
-    setJob(prefix, "failed", error.message);
+    const message = error.message || String(error);
+    setJob(prefix, "failed", message + (jobId ? " / ジョブID: " + jobId : ""));
   } finally {
     button.disabled = false;
   }
@@ -478,3 +547,27 @@ $("#predict-button").addEventListener("click", async (event) => {
     button.disabled = false;
   }
 });
+
+async function loadSavedTrainingResult(jobId) {
+  const tab = document.querySelector('.tab[data-target="prediction"]');
+  if (tab) tab.click();
+  setJob("training", "running", "保存済みの学習結果を読み込んでいます。");
+  try {
+    const job = await request("/api/prediction/jobs/" + encodeURIComponent(jobId));
+    if (job.status !== "succeeded") {
+      setJob("training", job.status, job.error_message || "ジョブID: " + job.job_id);
+      return;
+    }
+    setJob("training", "succeeded", "ジョブID: " + job.job_id);
+    try {
+      renderTraining(job);
+    } catch (error) {
+      setJob("training", "succeeded", "学習は完了しています。結果表示エラー " + error.message);
+    }
+  } catch (error) {
+    setJob("training", "failed", error.message || String(error));
+  }
+}
+
+const savedTrainingId = new URLSearchParams(window.location.search).get("job_id");
+if (savedTrainingId) loadSavedTrainingResult(savedTrainingId);
