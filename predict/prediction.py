@@ -18,9 +18,10 @@ from sklearn.preprocessing import OneHotEncoder
 class _OrdinalLightGBMClassifier(ClassifierMixin, BaseEstimator):
     """Cumulative-link ordinal model built from LightGBM binary classifiers."""
 
-    def __init__(self, n_classes: int, random_state: int = 123):
+    def __init__(self, n_classes: int, random_state: int = 123, min_child: int = 20):
         self.n_classes = n_classes
         self.random_state = random_state
+        self.min_child = min_child
 
     def fit(self, X, y, sample_weight=None):
         labels = np.asarray(y, dtype=int)
@@ -51,7 +52,7 @@ class _OrdinalLightGBMClassifier(ClassifierMixin, BaseEstimator):
                 learning_rate=0.03,
                 num_leaves=15,
                 max_depth=5,
-                min_child_samples=20,
+                min_child_samples=self.min_child,
                 reg_lambda=1.0,
                 random_state=self.random_state + threshold,
                 n_jobs=1,
@@ -206,7 +207,7 @@ def _compare_ordinal_weighting(
     counts = np.bincount(train_labels, minlength=n_classes)
     positive_counts = counts[counts > 0]
     n_folds = min(3, int(positive_counts.min()))
-    powers = (0.0, 0.5, 1.0)
+    powers = (0.0, 0.5)
     cv_results = []
 
     if n_folds >= 2:
@@ -248,19 +249,12 @@ def _compare_ordinal_weighting(
         selection_reason = "insufficient_samples_for_stratified_cv"
 
     unweighted = _fit_with_weight_power(model, X_train, y_train, n_classes, 0.0)
-    weighted = _fit_with_weight_power(
-        model, X_train, y_train, n_classes, weighted_power
-    )
-    unweighted_metrics = _ordinal_metrics(
-        y_test, unweighted.predict(X_test), levels, scores
-    )
-    weighted_metrics = _ordinal_metrics(
-        y_test, weighted.predict(X_test), levels, scores
-    )
+    weighted = _fit_with_weight_power(model, X_train, y_train, n_classes, weighted_power)
+    unweighted_metrics = _ordinal_metrics(y_test, unweighted.predict(X_test), levels, scores)
+    weighted_metrics = _ordinal_metrics(y_test, weighted.predict(X_test), levels, scores)
     selected_model = unweighted if selected_power == 0 else weighted
-    selected_metrics = dict(
-        unweighted_metrics if selected_power == 0 else weighted_metrics
-    )
+    selected_metrics = dict(unweighted_metrics if selected_power == 0 else weighted_metrics)
+
     selected_metrics["train_rows"] = len(y_train)
     selected_metrics["test_rows"] = len(y_test)
     selected_metrics["weighting_comparison"] = {

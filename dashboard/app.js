@@ -379,8 +379,11 @@ function renderWeightingComparison(comparison, root) {
   const note = document.createElement("p");
   note.className = "chart-note";
   const selected = comparison.selected === "weighted" ? "重み付き" : "重みなし";
+  const criterion = comparison.selection_reason === "training_cv_mae_then_macro_recall"
+    ? "学習データ内の交差検証でMAEを優先し、同点なら平均再現率で選びます。"
+    : "学習データ内の交差検証で平均再現率を優先し、同点ならMAEで選びます。";
   note.textContent = comparison.cv_folds > 0
-    ? "採用モデル " + selected + "。学習データ内の交差検証で平均再現率を優先し、同点ならMAEで選びます。"
+    ? "採用モデル " + selected + "。" + criterion
     : "交差検証に必要な件数が不足しているため、重みなしモデルを採用しました。";
   root.append(note);
 
@@ -402,6 +405,18 @@ function renderWeightingComparison(comparison, root) {
     ["モデル", "重み指数", "CV平均再現率", "評価MAE", "評価RMSE", "評価正解率", "評価平均再現率"],
     rows
   ));
+
+  if (cv.length && cv.some((item) => item.min_child_samples != null)) {
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = "交差検証の全候補";
+    details.append(summary, makeTable(
+      ["重み指数", "最小葉件数", "CV MAE", "MAE標準偏差", "CV平均再現率"],
+      cv.map((item) => [String(item.weight_power), String(item.min_child_samples),
+        decimal(item.mae), decimal(item.mae_std), percent(item.macro_recall)])
+    ));
+    root.append(details);
+  }
 
   const plainRecall = comparison.holdout.unweighted?.per_class_recall;
   const weightedRecall = comparison.holdout.weighted?.per_class_recall;
@@ -451,8 +466,14 @@ function renderTraining(job) {
       note.textContent = "このジョブには重み付け比較結果が保存されていません。";
       root.append(note);
     }
-    renderConfusionMatrix(metrics.confusion_matrix, root);
-    renderPerClassRecall(metrics.per_class_recall, root);
+    const holdout = metrics.weighting_comparison?.holdout;
+    if (holdout?.unweighted?.confusion_matrix && holdout?.weighted?.confusion_matrix) {
+      renderConfusionMatrix(holdout.unweighted.confusion_matrix, root, "混同行列（重みなし・評価データ）");
+      renderConfusionMatrix(holdout.weighted.confusion_matrix, root, "混同行列（重み付き・評価データ）");
+    } else {
+      renderConfusionMatrix(metrics.confusion_matrix, root);
+      renderPerClassRecall(metrics.per_class_recall, root);
+    }
   }
 
   $("#model-id").value = result.model_id || job.job_id;

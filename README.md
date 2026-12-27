@@ -2,56 +2,18 @@
 
 CSVファイルと分析設定JSONを送信すると、因果推論分析を実行するAPI
 
-## 機械学習によるアウトカム予測
-
-因果効果推定とは独立して、CSVのアウトカムスコアをLightGBM Regressorで予測できます。学習処理はCeleryの非同期ジョブとして実行し、評価指標と検証データ上の特徴量重要度を返します。学習済みモデルは`model_id`に対応する成果物として保存されます。
-
-### エンドポイント
-
-```text
-POST /api/prediction/train
-GET  /api/prediction/jobs/{job_id}
-POST /api/prediction/models/{model_id}/predict
-```
-
-`POST /api/prediction/train`にはCSVファイルと設定JSONを`multipart/form-data`で送信します。設定例は[`examples/predict_config.json`](examples/predict_config.json)を参照してください。
-
-数値目的変数の場合は`target_levels`と`target_scores`を省略します。順序カテゴリの場合は、CSVにある値と数値スコアを同じ順序の配列で指定します。特徴量に含まれるカテゴリ列は`categorical_columns`に指定してください。
-
-受付時のレスポンス:
-
-```json
-{
-  "job_id": "返されたジョブID",
-  "status": "queued"
-}
-```
-
-完了後の`GET /api/prediction/jobs/{job_id}`は、`result`内に`model_id`、`metrics`（MAE・RMSE・R²と平均値ベースライン）、`feature_importance`を返します。重要度はテストデータ上で特徴量を入れ替えたときのMAE増加量です。
-
-学習成功後は、`POST /api/prediction/models/{model_id}/predict`にJSON形式の`records`（最大1,000行）を渡すと、同じ順序の予測値を返します。各行には学習時に指定した特徴量をすべて含めてください。順序カテゴリを数値化して学習した場合、予測値もそのスコア尺度で返ります。
-
-```json
-{
-  "records": [
-    {"age": 35, "region": "east", "usage_count": 12},
-    {"age": 48, "region": "west", "usage_count": 7}
-  ]
-}
-```
-
-この重要度は予測への寄与を示す指標で、因果効果を示すものではありません。評価は独立した行を想定したランダム分割です。時系列データや同一対象の複数行がある場合は、実運用に合わせた分割方法を別途設定してください。
-
 ## 因果分析のアウトカム反転とATE対象行
 
 分析設定の`outcome.reverse_score`を`true`にすると、`levels`の並びに対するスコア割り当てを反転できます。CSVの値自体は変更しません。たとえば`levels: [1, 2, 3, 4, 5]`、`scores: [1, 2, 3, 4, 5]`の場合、`reverse_score: true`は元の値5をスコア1、元の値1をスコア5として扱います。研究コードで行う`6 - Q4_1`と同じ向きの順序反転です。
 
 ```json
-"outcome": {
-  "column": "Q4_1",
-  "levels": [1, 2, 3, 4, 5],
-  "scores": [1, 2, 3, 4, 5],
-  "reverse_score": true
+{
+  "outcome": {
+    "column": "recommendation",
+    "levels": [1, 2, 3],
+    "scores": [1, 2, 3],
+    "reverse_score": true
+  }
 }
 ```
 
@@ -90,6 +52,14 @@ docker compose up --build
 ## ダッシュボード
 
 `/dashboard/`では因果分析とML予測を実行できます。CSVと設定JSONを送信し、ジョブの状態、分析結果、予測の評価指標・特徴量重要度を確認できます。学習完了後は、学習済みモデルによる推論も同じ画面から実行できます。
+
+1. `http://localhost:8080/dashboard/` を開きます。
+2. **因果分析**または **ML 予測**を選びます。
+3. CSV を選択し、表示された列名に合わせて設定 JSON を入力します。
+4. 実行ボタンを押し、ジョブの状態と結果を確認します。
+5. 予測モデルの学習が完了したら、モデル ID と入力行の JSON を指定して予測を実行できます。
+
+保存済みの予測ジョブは、ダッシュボードの URL に `?job_id=` と実際のジョブ ID を付けて再表示できます。
 
 ## この分析で確認できること
 
@@ -162,12 +132,23 @@ causal-comparison/
 │   ├── ateplot.py       # 可視化
 │   └── drcdfplot.py
 │
+├── predict/
+│   └── prediction.py
+│
+├── dashboard/
+│   ├── diagnose_weighting.py
+│   ├── repair_dashboard.py
+│   ├── app.js
+│   ├── index.html
+│   └── style.css
+│
 ├── tests/
 │   ├── conftest.py
 │   ├── test_api.py
 │   ├── test_integration.py
 │   └── test_tasks.py
 ├── examples/
+│   ├── api_config.json
 │   └── api_sample.csv
 ├── .github/
 │   └── workflows/
@@ -349,7 +330,87 @@ multipart/form-data
 
 ## LightGBM予測API
 
-`POST /api/prediction/train` で学習CSVと設定を送り、`GET /api/prediction/jobs/{job_id}` で結果を取得します。推論は `POST /api/prediction/models/{model_id}/predict` で実行できます。設定例は [`examples/predict_config.json`](examples/predict_config.json) です。
+因果効果推定とは独立して、LightGBMによる数値回帰と順序カテゴリ予測を実行できます。学習はCeleryの非同期ジョブで実行されます。
+
+### エンドポイント
+
+```text
+POST /api/prediction/train
+GET  /api/prediction/jobs/{job_id}
+POST /api/prediction/models/{model_id}/predict
+```
+
+`POST /api/prediction/train`にはCSVファイルと設定JSONを`multipart/form-data`で送信します。
+
+数値目的変数の場合は`target_levels`と`target_scores`を省略します。順序カテゴリの場合は、CSVにある値と数値スコアを同じ順序の配列で指定します。特徴量に含まれるカテゴリ列は`categorical_columns`に指定してください。
+
+受付時のレスポンス:
+
+```json
+{
+  "job_id": "返されたジョブID",
+  "status": "queued"
+}
+```
+
+- 数値回帰では MAE・RMSE・R² を返します。
+- 順序カテゴリでは MAE・RMSE・正解率・平均再現率などを返します。
+- 現行コードでは平均値ベースラインを返していません。
+
+学習成功後は、`POST /api/prediction/models/{model_id}/predict`にJSON形式の`records`（最大1,000行）を渡すと、同じ順序の予測値を返します。各行には学習時に指定した特徴量をすべて含めてください。順序カテゴリを数値化して学習した場合、予測値もそのスコア尺度で返ります。
+
+```json
+{
+  "records": [
+    {"age": 35, "region": "east"},
+    {"age": 48, "region": "west"}
+  ]
+}
+```
+
+この重要度は予測への寄与を示す指標で、因果効果を示すものではありません。評価は独立した行を想定したランダム分割です。時系列データや同一対象の複数行がある場合は、実運用に合わせた分割方法を別途設定してください。
+
+次の JSON を `predict_config.local.json` として保存します。`examples/api_sample.csv` の列に対応する順序カテゴリの例です。
+
+```json
+{
+  "target_column": "recommendation",
+  "feature_columns": ["age", "region"],
+  "categorical_columns": ["region"],
+  "target_levels": ["low", "middle", "high"],
+  "target_scores": [1.0, 2.0, 3.0],
+  "random_state": 123
+}
+```
+
+リポジトリの `examples/predict_config.json` には複数の JSON オブジェクトがあるため、そのまま一つの設定として送れません。上の例から必要な設定を保存してください。
+
+```powershell
+curl.exe -X POST "http://localhost:8080/api/prediction/train" `
+  -F "file=@examples/api_sample.csv" `
+  -F "config=<predict_config.local.json"
+```
+
+返されたジョブ ID で学習状態を確認します。
+
+```powershell
+$jobId = Read-Host '予測学習のジョブID'
+$job = Invoke-RestMethod "http://localhost:8080/api/prediction/jobs/$jobId"
+$job | ConvertTo-Json -Depth 15
+```
+
+`status` が `succeeded` になったら `result.model_id` を使って予測できます。まだ実行中なら、完了後に GET を再実行してください。
+
+```powershell
+if ($job.status -ne 'succeeded') { throw '学習の完了状態を確認してください。' }
+$modelId = $job.result.model_id
+$body = @{ records = @(@{ age = 35; region = 'Kanto' }) } | ConvertTo-Json -Depth 5
+Invoke-RestMethod -Method Post `
+  -Uri "http://localhost:8080/api/prediction/models/$modelId/predict" `
+  -ContentType 'application/json' -Body $body
+```
+
+各行には学習時の特徴量をすべて含めます。
 
 順序カテゴリを扱う場合は `target_levels` と `target_scores` を両方指定します。学習では水準ごとの数値差を使わず、各水準の境界で「この水準より上か」をLightGBMの二値分類器で学習し、累積確率から順序クラスを予測します。`target_scores` は予測結果を返す数値への対応付けに使います。したがって予測値は指定した水準のいずれかになり、`mae` と `rmse` は水準間の段階数、`accuracy` は水準の一致率を表します。
 
@@ -357,10 +418,33 @@ multipart/form-data
 
 `target_levels` と `target_scores` を省略した場合、目的変数を数値として通常のLightGBM回帰を行います。
 
+### 水準別の重み付け比較
+
+順序カテゴリの予測では、以下の重み指数を比較します。
+
+- 0.0　重みなし
+- 0.5　水準の件数に応じた重み付け
+
+学習データ内の層化交差検証で平均再現率を優先し、
+同点の場合はMAEで採用モデルを選択します。
+
+評価結果には重みなし・重み付きの両モデルの
+混同行列と水準別再現率が含まれます。
+
+保存先は `metrics.weighting_comparison.holdout` です。
+
 ## テスト
 
-通常のテストを実行します。
+### テスト環境の準備（Windows / PowerShell）
 
+開発用ライブラリをインストールし、テスト用のPostgreSQL接続URLを設定します。
+
+```powershell
+python -m pip install -r requirements-dev.txt
+$env:DATABASE_URL = Read-Host 'テスト用PostgreSQLの接続URL'
+```
+
+### テストの実行
 ```bash
 python -m pytest
 ```
@@ -380,13 +464,15 @@ CSV読み込み・入力検証
     ↓
 前処理
     ↓
-処置群・対照群の割合を保ってデータ分割
-    ├─ 設計用データ → セグメント境界を選択
-    └─ 推定用データ → 選択した境界を適用
-                         ↓
-                    AIPW・DR-CDF
-                         ↓
-              JSON（HEIはnull、シードを返す）
+処置群・対照群の割合を保って2分割
+    ↓
+設計用データでセグメント境界を選択
+    ↓
+選択した境界を前処理後の全行に適用
+    ↓
+全行を使ってAIPW・DR-CDFを推定
+    ↓
+JSONを返す（HEIはnull）
 ```
 
 ### 各処理の概要
@@ -398,7 +484,7 @@ CSV読み込み・入力検証
 | 前処理 | 学習用データ(X・A・Y)を作成する |
 | セグメンテーション | セグメント境界を推定する |
 | AIPW | 平均処置効果（ATE）を推定する |
-| DR-CDF | 処置効果の分布を推定する |
+| DR-CDF | 処置あり・なしの潜在アウトカムの累積分布と、その差を水準の閾値ごとに推定します。 |
 | レスポンス生成 | APIレスポンス(JSON)を生成する |
 
 ## 技術スタック
@@ -456,8 +542,8 @@ HEI
    - 二重ロバスト性を持つ推定手法
 
 3. **DR-CDF**
-   - 処置効果の分布を推定
-   - 平均だけでなく分布全体を評価
+   - 処置あり・なしの潜在アウトカムの累積分布を推定
+   - 水準の閾値ごとに両者の差を評価
 
 4. **HEI（Heterogeneity Evaluation Index）**
    - セグメント間の異質性を定量評価
@@ -545,4 +631,4 @@ HEI
 - 傾向スコアモデルまたはアウトカムモデルが適切に指定されていること
 
 
-分析データを処置群・対照群の割合を保って設計用データと推定用データに分割します。設計用データでセグメント境界を選び、その境界を推定用データに適用してATEとDR-CDFを推定します。信頼区間は選択された境界と分割を条件とした推定用データの不確実性を示し、分割や境界選択をやり直したときの変動までは含みません。
+分析データを処置群・対照群の割合を保って2分割し、設計用データでセグメント境界を選択します。選択した境界を前処理後の全行に適用し、全行を用いてATEとDR-CDFを推定します。信頼区間には、データ分割や境界選択をやり直した場合の変動は含まれません。
