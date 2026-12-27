@@ -11,6 +11,9 @@ from app.dantic import AnalysisRequest
 from app.models import AnalysisJob
 from app.renew import mark_analysis_failed, mark_analysis_succeeded, recover_stale_analysis_jobs as recover_stale_jobs_in_db
 from app.storage import csv_delete
+from io import BytesIO
+from app.storage import csv_read, csv_delete
+
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +48,7 @@ def run_analysis_job(job_id: str) -> None:
         db.commit()
 
         request_config = AnalysisRequest.model_validate(job.config)
-        data = pd.read_csv(csv_path)
+        data = pd.read_csv(BytesIO(csv_read(input_path)))
         result = run_analysis(data, request_config)
 
         mark_analysis_succeeded(db, job_uuid, result)

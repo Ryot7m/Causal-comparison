@@ -11,6 +11,7 @@ from app.dantic import AnalysisJobResponse
 from app.renew import get_analysis_job
 from app.storage import csv_save
 from app.tasks import run_analysis_job
+from starlette.concurrency import run_in_threadpool
 
 logger = logging.getLogger(__name__)
 
@@ -32,9 +33,9 @@ async def estimate(file: Annotated[UploadFile, File(...)], config: Annotated[str
             status_code=422,
             detail=e.errors(include_context=False)
         ) from e
-    
+
     contents = await file.read()
-    input_path = csv_save(contents)
+    input_path = await run_in_threadpool(csv_save, contents)
      
     job = create_analysis_job(
     db=db,
