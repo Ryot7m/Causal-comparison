@@ -105,7 +105,7 @@ def test_analysis_job_runs_full_pipeline(config, outcome_levels, seed_input, exp
     } == {0, 1, 2}
 
     assert all(row["clsnum"] > 0 for row in body["ate"])
-    assert sum(row["clsnum"] for row in body["ate"]) == total_rows // 2
+    assert sum(row["clsnum"] for row in body["ate"]) == total_rows
 
     assert all(
         math.isfinite(row["ate"])
