@@ -120,7 +120,11 @@ causal-comparison/
 │   ├── renew.py         # 分析ジョブの登録・状態更新・取得
 │   ├── storage.py       # アップロードCSVの保存
 │   ├── dantic.py        # リクエスト・レスポンスのPydanticモデル
-│   └── config.py        # アプリケーション設定
+│   ├── config.py        # アプリケーション設定
+|   ├── predict_api.py
+|   ├── predict_dantic.py
+|   ├── predict_task.py
+|   └── predict_storage.py
 │
 ├── workspace/
 │   ├── preprocess.py
@@ -315,9 +319,9 @@ multipart/form-data
 |------|------|
 | segment | 推定されたセグメント境界 |
 | ate | セグメントごとの平均処置効果（ATE） |
-| drcdf | DR-CDFによる処置効果分布 (threshold: 対応するoutcome levelの値。数値または文字列。) |
+| drcdf | 処置あり・なしの潜在アウトカムの累積分布とその差で、threshold はアウトカムの水準を表す |
 | hei | 現行APIでは未計算のため`null` |
-| split_random_state | 設計用・推定用データの分割に実際に使った整数シード |
+| split_random_state | 設計用・推定用データの分割に実際に使った整数シードで既定値は `123` ||
 
 ### エラーレスポンス
 
@@ -368,6 +372,7 @@ POST /api/prediction/models/{model_id}/predict
 }
 ```
 
+学習完了後のレスポンスには、model_id、metrics、feature_importance が含まれます。特徴量重要度は、評価データの特徴量をシャッフルした際のMAE増加量で算出します。
 この重要度は予測への寄与を示す指標で、因果効果を示すものではありません。評価は独立した行を想定したランダム分割です。時系列データや同一対象の複数行がある場合は、実運用に合わせた分割方法を別途設定してください。
 
 次の JSON を `predict_config.local.json` として保存します。`examples/api_sample.csv` の列に対応する順序カテゴリの例です。
@@ -494,10 +499,13 @@ JSONを返す（HEIはnull）
 | 言語 | Python 3 |
 | Webフレームワーク | FastAPI |
 | データ処理 | Pandas, NumPy |
-| 機械学習 | scikit-learn |
+| 機械学習 | scikit-learn, LightGBM |
 | 因果推論 | AIPW, DR-CDF |
 | 可視化 | Matplotlib |
 | データ検証 | Pydantic |
+| 非同期処理 | Celery, Redis |
+| データベース | PostgreSQL, SQLAlchemy |
+| マイグレーション | Alembic |
 | APIドキュメント | Swagger UI（OpenAPI） |
 | コンテナ | Docker |
 | バージョン管理 | Git / GitHub |
