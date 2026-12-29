@@ -11,7 +11,7 @@ from app.dantic import AnalysisRequest
 from app.models import AnalysisJob
 from app.renew import mark_analysis_failed, mark_analysis_succeeded, recover_stale_analysis_jobs as recover_stale_jobs_in_db
 from io import BytesIO
-from app.s3_storage import csv_read, csv_delete
+from app.storage import csv_read, csv_delete
 
 
 logger = logging.getLogger(__name__)
