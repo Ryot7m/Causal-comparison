@@ -1,5 +1,9 @@
 import os
 import sys
+from fastapi import HTTPException
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+from app.database import engine
 
 print("cwd =", os.getcwd())
 print("sys.path =", sys.path)
@@ -37,3 +41,13 @@ app.mount("/dashboard", StaticFiles(directory=dashboard_dir, html=True), name="d
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+@app.get("/health/ready")
+def readiness():
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+    except SQLAlchemyError:
+        raise HTTPException(status_code=503, detail="Database unavailable")
+
+    return {"status": "ready"}
