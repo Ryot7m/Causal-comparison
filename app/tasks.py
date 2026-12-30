@@ -1,5 +1,4 @@
 import logging
-from pathlib import Path
 from uuid import UUID
 from datetime import datetime, timezone, timedelta
 
@@ -36,10 +35,6 @@ def run_analysis_job(job_id: str) -> None:
 
         if not input_path:
             raise ValueError("ジョブにCSVの保存先がありません。")
-
-        csv_path = Path(input_path)
-        if not csv_path.is_file():
-            raise FileNotFoundError(f"CSVファイルが見つかりません: {csv_path}")
 
         job.status = "running"
         job.started_at = datetime.now(timezone.utc)
