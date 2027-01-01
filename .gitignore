@@ -9,7 +9,4 @@ htmlcov/
 
 # Virtual environments
 .venv/
-=======
-# Python
-__pycache__/
-*.py[cod]
+.env
